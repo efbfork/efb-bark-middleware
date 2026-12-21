@@ -122,11 +122,11 @@ class BarkMiddleware(Middleware):
             if thread:
                 extra["message_thread_id"] = thread
         except Exception as error:  # noqa: BLE001 - reply without the topic
-            log.warning("Bark push: could not look up the topic: %s", type(error).__name__)
+            log.error("Bark push: could not look up the topic: %s", type(error).__name__)
         try:
             coordinator.master.bot_manager.send_message(
                 int(telegram_chat), reply, reply_to_message_id=int(telegram_message), **extra
             )
         except Exception as error:  # noqa: BLE001 - only the type: the reply holds the key
-            log.warning("Bark push: could not reply to /bark: %s", type(error).__name__)
+            log.error("Bark push: could not reply to /bark: %s", type(error).__name__)
         return None

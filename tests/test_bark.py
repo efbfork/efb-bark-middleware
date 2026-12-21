@@ -308,6 +308,8 @@ def test_no_key_or_path_in_logs(world, caplog):
     world.master.bot_manager.send_message = fail
     assert coordinator.send_message(command(world.qq.get_chat("group_1"), "/bark")) is None
     assert len(caplog.records) >= 2 and key not in caplog.text and "secret-body" not in caplog.text
+    failed = [r for r in caplog.records if "could not reply to /bark" in r.getMessage()]
+    assert [r.levelno for r in failed] == [logging.ERROR] and failed[0].getMessage().endswith(": RuntimeError")
 
 
 def test_push_over_the_socket(world):
