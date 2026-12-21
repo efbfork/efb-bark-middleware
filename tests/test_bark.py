@@ -168,6 +168,19 @@ def test_v2_json_arrives_as_the_user_and_is_echoed(world):
     assert echo.uid == sent.uid and echo.text == "🔔 T\nB"
 
 
+def test_form_text_is_utf8(world):
+    key = bark(world)
+    client = TestClient(world.app)
+    urlencoded = {"content-type": "application/x-www-form-urlencoded"}
+    raw = f"device_key={key}&title=标题&body=正文".encode()
+    assert client.post("/push", content=raw, headers=urlencoded).json()["code"] == 200
+    encoded = f"device_key={key}&title=%E6%A0%87%E9%A2%98&body=%E6%AD%A3%E6%96%87".encode()
+    assert client.post("/push", content=encoded, headers=urlencoded).json()["code"] == 200
+    parts = {"device_key": (None, key), "title": (None, "标题"), "body": (None, "正文")}
+    assert client.post("/push", files=parts).status_code == 200
+    assert [sent.text for sent, _ in world.qq.got] == ["标题\n正文"] * 3
+
+
 def test_get_path_and_form_post(world):
     key = bark(world)
     client = TestClient(world.app)

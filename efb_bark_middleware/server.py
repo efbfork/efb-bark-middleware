@@ -18,7 +18,7 @@ import time
 import urllib.request
 import uuid
 from pathlib import Path
-from urllib.parse import unquote_plus, urlsplit
+from urllib.parse import parse_qsl, unquote_plus, urlsplit
 
 import uvicorn
 from ehforwarderbot import Message, MsgType, coordinator
@@ -129,8 +129,13 @@ async def read_params(request: Request) -> dict:
         if not isinstance(body, dict):
             raise PushError(400, "request bind failed: the body is not a JSON object")
         return {**{str(name).lower(): value for name, value in body.items()}, **query}
-    async with request.form() as form:
-        fields = {name.lower(): value for name, value in form.items() if isinstance(value, str)}
+    if request.headers.get("content-type", "").lower().startswith("application/x-www-form-urlencoded"):
+        # Starlette's parser reads raw (not percent-encoded) bytes as Latin-1; bark-server reads them as UTF-8.
+        body = (await request.body()).decode("utf-8", errors="replace")
+        fields = {name.lower(): value for name, value in parse_qsl(body, keep_blank_values=True)}
+    else:
+        async with request.form() as form:
+            fields = {name.lower(): value for name, value in form.items() if isinstance(value, str)}
     return {**query, **fields}
 
 
