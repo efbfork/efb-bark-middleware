@@ -1,0 +1,25 @@
+[project]
+name = "efb-bark-middleware"
+version = "0.1.0"
+description = "A Bark-compatible push endpoint that sends into a bridged chat as you, for EFB Telegram Master."
+readme = "README.md"
+requires-python = ">=3.10"
+# Also needs efb-telegram-master: /bark replies through its bot.
+dependencies = ["ehforwarderbot>=2.1.1", "pillow", "python-multipart", "ruamel.yaml", "starlette", "uvicorn"]
+
+[project.optional-dependencies]
+tests = ["httpx", "pytest"]
+
+[project.entry-points."ehforwarderbot.middleware"]
+"bark.push" = "efb_bark_middleware:BarkMiddleware"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["efb_bark_middleware*"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
