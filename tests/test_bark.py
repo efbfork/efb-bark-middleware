@@ -30,11 +30,21 @@ class FakeBot:
         self.sent.append((chat_id, text, kwargs))
 
 
+class FakeDb:
+    """ETM's topic table: (slave chat, forum chat id) -> thread id."""
+
+    def __init__(self):
+        self.threads = {}
+
+    def get_topic_thread_id(self, slave_uid, topic_chat_id=None):
+        return self.threads.get((slave_uid, topic_chat_id))
+
+
 class FakeMaster(MasterChannel):
     channel_name, channel_emoji, channel_id = "Master", "M", "blueset.telegram"
 
     def __init__(self):
-        self.got, self.bot_manager = [], FakeBot()
+        self.got, self.bot_manager, self.db = [], FakeBot(), FakeDb()
 
     def send_message(self, msg):
         self.got.append(msg)
@@ -114,6 +124,15 @@ def test_bark_replies_with_a_url_and_is_not_delivered(world):
     assert stat.S_IMODE(world.data.stat().st_mode) == 0o700
     assert stat.S_IMODE((world.data / "keys.json").stat().st_mode) == 0o600
     assert key in (world.data / "keys.json").read_text()
+
+
+def test_bark_reply_goes_to_the_topic_of_a_forum(world):
+    world.master.db.threads[("milkice.qq group_1", -1001)] = 55
+    bark(world)
+    assert world.master.bot_manager.sent[-1][2] == {"reply_to_message_id": 7, "message_thread_id": 55}
+    world.master.db.get_topic_thread_id = lambda *a: 1 / 0  # a failed lookup still replies
+    bark(world)
+    assert world.master.bot_manager.sent[-1][2] == {"reply_to_message_id": 7}
 
 
 def test_new_key_replaces_and_off_revokes(world):
