@@ -41,8 +41,11 @@ echo_channels: []       # slave channels whose pushes are also posted to Telegra
 echo_prefix: "🔔 "      # put before the text of such a copy
 ```
 
-A push sent into a chat does not show up in Telegram unless the slave reports your own messages back (QQ through
-go-cqhttp does, WeChat does not). List the channels that do not, e.g. `[blueset.wechat]`, in `echo_channels`.
+A push shows up in Telegram only if you list the chat's channel in `echo_channels`, or if the slave reports back the
+messages that EFB sent. WeChat does not, so list `blueset.wechat`. The QQ plugin does so only in older versions with
+`handle_own_messages` on. To find out, push to a QQ chat while `milkice.qq` is not listed. If nothing shows up in
+Telegram, list it. If the push shows up, leave it out, or pushes can appear twice. Check again after you update the QQ
+plugin.
 
 Keys are kept in `keys.json` in the same directory, mode 600; the plugin makes the directory 700.
 
