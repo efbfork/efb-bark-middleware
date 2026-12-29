@@ -35,6 +35,11 @@ target-version = "py310"
 
 [tool.pyrefly]
 project-includes = ["efb_bark_middleware", "tests"]
+preset = "strict"
+# where the server is going; the code still has to run on 3.10
+python-version = "3.12"
+# typing.override exists only from Python 3.12; on 3.10 it would make typing_extensions a runtime dependency.
+errors = { missing-override-decorator = false }
 
 # Tests hand stand-ins to typed code on purpose; "basic" still finds names, imports and syntax that are wrong.
 [[tool.pyrefly.sub-config]]

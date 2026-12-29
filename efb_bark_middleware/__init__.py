@@ -11,7 +11,7 @@ import secrets
 import tempfile
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, TypedDict, cast
 
 from ehforwarderbot import Message, MsgType, coordinator, utils
 from ehforwarderbot.channel import SlaveChannel
@@ -28,7 +28,17 @@ __version__ = "0.1.0"
 
 log = logging.getLogger(__name__)
 
-DEFAULTS = {
+
+class Config(TypedDict):
+    """config.yaml over DEFAULTS."""
+
+    listen: object  # listen and public_url: whatever the file holds, used through str()
+    public_url: object
+    echo_channels: list[str] | None
+    echo_prefix: str
+
+
+DEFAULTS: Config = {
     "listen": None,  # unix:<data dir>/bark.sock
     "public_url": "",
     "echo_channels": [],
@@ -82,7 +92,7 @@ class Keys:
         os.replace(tmp, self.path)
 
 
-def load_config() -> dict:
+def load_config() -> Config:
     path = utils.get_config_path(BarkMiddleware.middleware_id)
     return {**DEFAULTS, **((YAML(typ="safe").load(path) if path.exists() else None) or {})}
 

@@ -19,7 +19,7 @@ import urllib.request
 import uuid
 from collections.abc import Collection
 from pathlib import Path
-from typing import BinaryIO, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, cast
 from urllib.parse import parse_qsl, unquote_plus, urlsplit
 
 import uvicorn
@@ -31,6 +31,10 @@ from PIL import Image, UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+if TYPE_CHECKING:  # the package imports this module
+    from . import Keys
 
 log = logging.getLogger(__name__)
 
@@ -54,12 +58,12 @@ def result(code: int, message: str) -> JSONResponse:
     return JSONResponse({"code": code, "message": message, "timestamp": int(time.time())}, code)
 
 
-def http_app(keys, echo_channels: Collection[str], echo_prefix: str):
+def http_app(keys: Keys, echo_channels: Collection[str] | None, echo_prefix: str) -> ASGIApp:
     """The ASGI app: ``GET /ping``, ``/healthz``, ``/``, ``POST /push`` and ``GET|POST /<key>[/<title>[/<subtitle>]]
     [/<body>]``, a JSON body (Bark's API V2) or query and form parameters."""
     echo_channels = set(echo_channels or [])
 
-    async def app(scope, receive, send):
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             return
         try:
@@ -73,7 +77,7 @@ def http_app(keys, echo_channels: Collection[str], echo_prefix: str):
 
     async def handle(request: Request):
         raw = (request.scope.get("raw_path") or request.scope["path"].encode()).strip(b"/")
-        parts = [unquote_plus(part.decode(errors="replace")) for part in raw.split(b"/")] if raw else []
+        parts: list[str] = [unquote_plus(part.decode(errors="replace")) for part in raw.split(b"/")] if raw else []
         method = request.method
         if method == "GET" and parts in ([], ["healthz"]):
             return PlainTextResponse("ok")
@@ -89,7 +93,8 @@ def http_app(keys, echo_channels: Collection[str], echo_prefix: str):
             params.update({name: value for name, value in zip(PATH_FIELDS[len(parts)], parts[1:]) if value})
         if "device_keys" in params:
             raise PushError(400, "device_keys is not supported; send to one device_key")
-        chat = keys.chat(params["device_key"]) if isinstance(params.get("device_key"), str) else None
+        device_key = params.get("device_key")
+        chat = keys.chat(device_key) if isinstance(device_key, str) else None
         if chat is None:
             raise PushError(400, "invalid device key")
         if params.get("ciphertext"):
@@ -97,7 +102,8 @@ def http_app(keys, echo_channels: Collection[str], echo_prefix: str):
         markdown = params.get("markdown")
         fields = ("title", "subtitle", "markdown" if isinstance(markdown, str) and markdown else "body", "url")
         text = "\n".join(value for value in map(params.get, fields) if isinstance(value, str) and value)
-        image = params.get("image") if isinstance(params.get("image"), str) else None
+        image = params.get("image")
+        image = image if isinstance(image, str) else None
         if not text and not image:
             raise PushError(400, "nothing to send: give a body, title or image")
         await run_in_threadpool(push, chat, text, image, echo_channels, echo_prefix)
@@ -106,7 +112,7 @@ def http_app(keys, echo_channels: Collection[str], echo_prefix: str):
     return app
 
 
-def capped(receive):
+def capped(receive: Receive) -> Receive:
     """``receive`` refusing a request body over MAX_BODY."""
     total = 0
 
@@ -121,7 +127,7 @@ def capped(receive):
     return wrapped
 
 
-async def read_params(request: Request) -> dict:
+async def read_params(request: Request) -> dict[str, object]:
     """Parameters by bark-server's precedence, names in lower case: a JSON body, then the query; otherwise the query,
     then form fields. Path segments (which override all) are the caller's."""
     query = {name.lower(): value for name, value in request.query_params.items()}
@@ -210,9 +216,9 @@ def is_public(ip: str) -> bool:
 
 # typeshed leaves out socket's private default-timeout sentinel, which http.client passes on.
 def connect_public(
-    address,
-    timeout=socket._GLOBAL_DEFAULT_TIMEOUT,  # pyrefly: ignore[missing-attribute]
-    source_address=None,
+    address: tuple[str, int],
+    timeout: float | None = socket._GLOBAL_DEFAULT_TIMEOUT,  # pyrefly: ignore[missing-attribute]
+    source_address: tuple[str, int] | None = None,
 ) -> socket.socket:
     """``socket.create_connection`` for public hosts only. The name is resolved once and every address it gives must
     be public before anything connects; the socket then connects to those checked addresses, so a second DNS answer
@@ -239,7 +245,7 @@ def connect_public(
 
 
 def public_only(connection_class: type[http.client.HTTPConnection]):
-    def make(*args, **kwargs):
+    def make(*args: Any, **kwargs: Any) -> http.client.HTTPConnection:  # passed through as they come
         connection = connection_class(*args, **kwargs)
         # http.client connects through this attribute, which typeshed does not list.
         connection._create_connection = connect_public  # pyrefly: ignore[missing-attribute]
@@ -249,12 +255,12 @@ def public_only(connection_class: type[http.client.HTTPConnection]):
 
 
 class PublicHTTPHandler(urllib.request.HTTPHandler):
-    def http_open(self, req) -> http.client.HTTPResponse:
+    def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
         return self.do_open(public_only(http.client.HTTPConnection), req)
 
 
 class PublicHTTPSHandler(urllib.request.HTTPSHandler):
-    def https_open(self, req) -> http.client.HTTPResponse:
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
         # HTTPSHandler keeps its SSL context in _context, which typeshed does not list.
         context = self._context  # pyrefly: ignore[missing-attribute]
         return self.do_open(public_only(http.client.HTTPSConnection), req, context=context)
@@ -322,7 +328,7 @@ def bind_unix(path: str) -> socket.socket:
     return sock
 
 
-def serve(app, listen: str) -> uvicorn.Server | None:
+def serve(app: ASGIApp, listen: str) -> uvicorn.Server | None:
     """Run ``app`` in a daemon thread on ``host:port`` or ``unix:<path>``; no access log (paths hold keys) and EFB's
     logging left as it is. A socket that cannot be created is logged and nothing starts; EFB keeps running."""
     if listen.startswith("unix:"):
