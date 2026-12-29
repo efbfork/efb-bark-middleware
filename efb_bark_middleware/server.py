@@ -17,12 +17,14 @@ import threading
 import time
 import urllib.request
 import uuid
+from collections.abc import Collection
 from pathlib import Path
+from typing import BinaryIO, cast
 from urllib.parse import parse_qsl, unquote_plus, urlsplit
 
 import uvicorn
 from ehforwarderbot import Message, MsgType, coordinator
-from ehforwarderbot.types import MessageID
+from ehforwarderbot.types import ChatID, MessageID, ModuleID
 from PIL import Image, UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
@@ -50,7 +52,7 @@ def result(code: int, message: str) -> JSONResponse:
     return JSONResponse({"code": code, "message": message, "timestamp": int(time.time())}, code)
 
 
-def http_app(keys, echo_channels: list[str], echo_prefix: str):
+def http_app(keys, echo_channels: Collection[str], echo_prefix: str):
     """The ASGI app: ``GET /ping``, ``/healthz``, ``/``, ``POST /push`` and ``GET|POST /<key>[/<title>[/<subtitle>]]
     [/<body>]``, a JSON body (Bark's API V2) or query and form parameters."""
     echo_channels = set(echo_channels or [])
@@ -139,7 +141,7 @@ async def read_params(request: Request) -> dict:
     return {**query, **fields}
 
 
-def push(chat_id: str, text: str, image: str | None, echo_channels: set[str], echo_prefix: str) -> None:
+def push(chat_id: str, text: str, image: str | None, echo_channels: Collection[str], echo_prefix: str) -> None:
     """Send ``text`` and the picture at ``image`` (if it loads; else the text alone) to ``chat_id`` as the user.
     Blocking: call it off the event loop."""
     data = mime = None
@@ -151,9 +153,9 @@ def push(chat_id: str, text: str, image: str | None, echo_channels: set[str], ec
                 raise
             log.warning("Bark push: sending the text without the image: %s", error)
     channel_id, _, chat_uid = chat_id.partition(" ")
-    slave = coordinator.slaves.get(channel_id)
+    slave = coordinator.slaves.get(ModuleID(channel_id))
     try:
-        chat = slave.get_chat(chat_uid) if slave else None
+        chat = slave.get_chat(ChatID(chat_uid)) if slave else None
     except Exception as error:  # noqa: BLE001 - any lookup failure means the chat is gone
         log.warning("Bark push: chat lookup failed: %s", error)
         chat = None
@@ -190,7 +192,8 @@ def message(chat, deliver_to, text: str, data: bytes | None, mime: str | None) -
         file.write(data)
         file.seek(0)
         msg.type = MsgType.Image
-        msg.file, msg.path, msg.mime, msg.filename = file, Path(file.name), mime, "image" + suffix
+        # The wrapper NamedTemporaryFile returns is a binary file, which typeshed does not say.
+        msg.file, msg.path, msg.mime, msg.filename = cast(BinaryIO, file), Path(file.name), mime, "image" + suffix
     return msg
 
 
@@ -202,7 +205,12 @@ def is_public(ip: str) -> bool:
     return (getattr(address, "ipv4_mapped", None) or address).is_global
 
 
-def connect_public(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None) -> socket.socket:
+# typeshed leaves out socket's private default-timeout sentinel, which http.client passes on.
+def connect_public(
+    address,
+    timeout=socket._GLOBAL_DEFAULT_TIMEOUT,  # pyrefly: ignore[missing-attribute]
+    source_address=None,
+) -> socket.socket:
     """``socket.create_connection`` for public hosts only. The name is resolved once and every address it gives must
     be public before anything connects; the socket then connects to those checked addresses, so a second DNS answer
     cannot point elsewhere. A refused host and one that cannot be reached get the same answer."""
@@ -211,12 +219,12 @@ def connect_public(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_addre
         addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError:
         raise PushError(400, DOWNLOAD_FAILED) from None
-    if not addresses or not all(is_public(sockaddr[0]) for *_, sockaddr in addresses):
+    if not addresses or not all(is_public(cast(str, sockaddr[0])) for *_, sockaddr in addresses):
         raise PushError(400, DOWNLOAD_FAILED)
     for family, kind, proto, _, sockaddr in addresses:
         sock = socket.socket(family, kind, proto)
         try:
-            if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+            if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:  # pyrefly: ignore[missing-attribute]
                 sock.settimeout(timeout)
             if source_address:
                 sock.bind(source_address)
@@ -243,7 +251,9 @@ class PublicHTTPHandler(urllib.request.HTTPHandler):
 
 class PublicHTTPSHandler(urllib.request.HTTPSHandler):
     def https_open(self, req):
-        return self.do_open(public_only(http.client.HTTPSConnection), req, context=self._context)
+        # HTTPSHandler keeps its SSL context in _context, which typeshed does not list.
+        context = self._context  # pyrefly: ignore[missing-attribute]
+        return self.do_open(public_only(http.client.HTTPSConnection), req, context=context)
 
 
 # No proxy (it would be the peer checked), only http and https, public peers also after redirects.

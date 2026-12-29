@@ -11,6 +11,7 @@ import secrets
 import tempfile
 import threading
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 from ehforwarderbot import Message, MsgType, coordinator, utils
 from ehforwarderbot.channel import SlaveChannel
@@ -19,6 +20,9 @@ from ehforwarderbot.types import InstanceID, ModuleID
 from ruamel.yaml import YAML
 
 from .server import http_app, serve
+
+if TYPE_CHECKING:  # ETM is the master channel at run time, not a dependency of this package
+    from efb_telegram_master import TelegramChannel
 
 __version__ = "0.1.0"
 
@@ -55,7 +59,8 @@ class Keys:
             old = next((key for key, value in self._chats.items() if value == chat), None)
             if old and not new:
                 return old
-            self._chats.pop(old, None)
+            if old:
+                self._chats.pop(old, None)
             key = secrets.token_urlsafe(18)
             self._chats[key] = chat
             self._save()
@@ -116,15 +121,16 @@ class BarkMiddleware(Middleware):
         else:
             reply = USAGE
         telegram_chat, telegram_message = origin.groups()
+        master = cast("TelegramChannel", coordinator.master)
         extra = {}
         try:  # in a forum ETM keeps the topic of each bridged chat; elsewhere there is none
-            thread = coordinator.master.db.get_topic_thread_id(chat, int(telegram_chat))
+            thread = master.db.get_topic_thread_id(chat, int(telegram_chat))
             if thread:
                 extra["message_thread_id"] = thread
         except Exception as error:  # noqa: BLE001 - reply without the topic
             log.error("Bark push: could not look up the topic: %s", type(error).__name__)
         try:
-            coordinator.master.bot_manager.send_message(
+            master.bot_manager.send_message(
                 int(telegram_chat), reply, reply_to_message_id=int(telegram_message), **extra
             )
         except Exception as error:  # noqa: BLE001 - only the type: the reply holds the key

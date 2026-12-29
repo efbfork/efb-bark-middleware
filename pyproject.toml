@@ -7,11 +7,20 @@ requires-python = ">=3.10"
 # Also needs efb-telegram-master: /bark replies through its bot.
 dependencies = ["ehforwarderbot>=2.1.1", "pillow", "python-multipart", "ruamel.yaml", "starlette", "uvicorn"]
 
-[project.optional-dependencies]
-tests = ["httpx", "pytest"]
-
 [project.entry-points."ehforwarderbot.middleware"]
 "bark.push" = "efb_bark_middleware:BarkMiddleware"
+
+[dependency-groups]
+dev = [
+    "efb-telegram-master",  # /bark replies through its bot
+    "httpx",
+    "pyrefly==1.5.3",
+    "pytest",
+    "setuptools<82",  # ehforwarderbot imports pkg_resources, which setuptools 82 dropped
+]
+
+[tool.uv.sources]
+efb-telegram-master = { git = "https://github.com/Ovler-Young/efb-telegram-master", branch = "dev" }
 
 [build-system]
 requires = ["setuptools>=61"]
@@ -23,3 +32,11 @@ include = ["efb_bark_middleware*"]
 [tool.ruff]
 line-length = 120
 target-version = "py310"
+
+[tool.pyrefly]
+project-includes = ["efb_bark_middleware", "tests"]
+
+# Tests hand stand-ins to typed code on purpose; "basic" still finds names, imports and syntax that are wrong.
+[[tool.pyrefly.sub-config]]
+matches = "tests/**"
+preset = "basic"

@@ -85,9 +85,10 @@ curl -X POST https://bark.example.com/push -H 'Content-Type: application/json' \
 curl "$URL/Look?image=https://example.com/chart.png"
 ```
 
-## Tests
+## Development
 
 ```bash
-pip install -e '.[tests]'
-pytest
+uv sync
+uv run pytest
+uv run pyrefly check
 ```
