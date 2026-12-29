@@ -17,16 +17,24 @@ import threading
 import time
 import urllib.request
 import uuid
+from collections.abc import Collection
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, BinaryIO, cast
 from urllib.parse import parse_qsl, unquote_plus, urlsplit
 
 import uvicorn
 from ehforwarderbot import Message, MsgType, coordinator
-from ehforwarderbot.types import MessageID
+from ehforwarderbot.channel import Channel
+from ehforwarderbot.chat import Chat
+from ehforwarderbot.types import ChatID, MessageID, ModuleID
 from PIL import Image, UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+if TYPE_CHECKING:  # the package imports this module
+    from . import Keys
 
 log = logging.getLogger(__name__)
 
@@ -41,7 +49,7 @@ PATH_FIELDS = {1: (), 2: ("body",), 3: ("title", "body"), 4: ("title", "subtitle
 class PushError(Exception):
     """A refusal with the HTTP status and message for the sender."""
 
-    def __init__(self, code: int, message: str):
+    def __init__(self, code: int, message: str) -> None:
         super().__init__(message)
         self.code = code
 
@@ -50,12 +58,12 @@ def result(code: int, message: str) -> JSONResponse:
     return JSONResponse({"code": code, "message": message, "timestamp": int(time.time())}, code)
 
 
-def http_app(keys, echo_channels: list[str], echo_prefix: str):
+def http_app(keys: Keys, echo_channels: Collection[str] | None, echo_prefix: str) -> ASGIApp:
     """The ASGI app: ``GET /ping``, ``/healthz``, ``/``, ``POST /push`` and ``GET|POST /<key>[/<title>[/<subtitle>]]
     [/<body>]``, a JSON body (Bark's API V2) or query and form parameters."""
     echo_channels = set(echo_channels or [])
 
-    async def app(scope, receive, send):
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             return
         try:
@@ -69,7 +77,7 @@ def http_app(keys, echo_channels: list[str], echo_prefix: str):
 
     async def handle(request: Request):
         raw = (request.scope.get("raw_path") or request.scope["path"].encode()).strip(b"/")
-        parts = [unquote_plus(part.decode(errors="replace")) for part in raw.split(b"/")] if raw else []
+        parts: list[str] = [unquote_plus(part.decode(errors="replace")) for part in raw.split(b"/")] if raw else []
         method = request.method
         if method == "GET" and parts in ([], ["healthz"]):
             return PlainTextResponse("ok")
@@ -85,7 +93,8 @@ def http_app(keys, echo_channels: list[str], echo_prefix: str):
             params.update({name: value for name, value in zip(PATH_FIELDS[len(parts)], parts[1:]) if value})
         if "device_keys" in params:
             raise PushError(400, "device_keys is not supported; send to one device_key")
-        chat = keys.chat(params["device_key"]) if isinstance(params.get("device_key"), str) else None
+        device_key = params.get("device_key")
+        chat = keys.chat(device_key) if isinstance(device_key, str) else None
         if chat is None:
             raise PushError(400, "invalid device key")
         if params.get("ciphertext"):
@@ -93,7 +102,8 @@ def http_app(keys, echo_channels: list[str], echo_prefix: str):
         markdown = params.get("markdown")
         fields = ("title", "subtitle", "markdown" if isinstance(markdown, str) and markdown else "body", "url")
         text = "\n".join(value for value in map(params.get, fields) if isinstance(value, str) and value)
-        image = params.get("image") if isinstance(params.get("image"), str) else None
+        image = params.get("image")
+        image = image if isinstance(image, str) else None
         if not text and not image:
             raise PushError(400, "nothing to send: give a body, title or image")
         await run_in_threadpool(push, chat, text, image, echo_channels, echo_prefix)
@@ -102,7 +112,7 @@ def http_app(keys, echo_channels: list[str], echo_prefix: str):
     return app
 
 
-def capped(receive):
+def capped(receive: Receive) -> Receive:
     """``receive`` refusing a request body over MAX_BODY."""
     total = 0
 
@@ -117,7 +127,7 @@ def capped(receive):
     return wrapped
 
 
-async def read_params(request: Request) -> dict:
+async def read_params(request: Request) -> dict[str, object]:
     """Parameters by bark-server's precedence, names in lower case: a JSON body, then the query; otherwise the query,
     then form fields. Path segments (which override all) are the caller's."""
     query = {name.lower(): value for name, value in request.query_params.items()}
@@ -139,7 +149,7 @@ async def read_params(request: Request) -> dict:
     return {**query, **fields}
 
 
-def push(chat_id: str, text: str, image: str | None, echo_channels: set[str], echo_prefix: str) -> None:
+def push(chat_id: str, text: str, image: str | None, echo_channels: Collection[str], echo_prefix: str) -> None:
     """Send ``text`` and the picture at ``image`` (if it loads; else the text alone) to ``chat_id`` as the user.
     Blocking: call it off the event loop."""
     data = mime = None
@@ -151,13 +161,13 @@ def push(chat_id: str, text: str, image: str | None, echo_channels: set[str], ec
                 raise
             log.warning("Bark push: sending the text without the image: %s", error)
     channel_id, _, chat_uid = chat_id.partition(" ")
-    slave = coordinator.slaves.get(channel_id)
+    slave = coordinator.slaves.get(ModuleID(channel_id))
     try:
-        chat = slave.get_chat(chat_uid) if slave else None
+        chat = slave.get_chat(ChatID(chat_uid)) if slave else None
     except Exception as error:  # noqa: BLE001 - any lookup failure means the chat is gone
         log.warning("Bark push: chat lookup failed: %s", error)
         chat = None
-    if chat is None or chat.self is None:
+    if slave is None or chat is None or chat.self is None:
         raise PushError(500, "push failed: the chat of this key is not available")
     try:
         sent = coordinator.send_message(message(chat, slave, text, data, mime))
@@ -175,7 +185,8 @@ def push(chat_id: str, text: str, image: str | None, echo_channels: set[str], ec
             log.exception("Bark push: echo to Telegram failed")
 
 
-def message(chat, deliver_to, text: str, data: bytes | None, mime: str | None) -> Message:
+def message(chat: Chat, deliver_to: Channel, text: str, data: bytes | None, mime: str | None) -> Message:
+    assert chat.self is not None  # push() refuses a chat without one
     msg = Message(
         chat=chat,
         author=chat.self,
@@ -190,7 +201,8 @@ def message(chat, deliver_to, text: str, data: bytes | None, mime: str | None) -
         file.write(data)
         file.seek(0)
         msg.type = MsgType.Image
-        msg.file, msg.path, msg.mime, msg.filename = file, Path(file.name), mime, "image" + suffix
+        # The wrapper NamedTemporaryFile returns is a binary file, which typeshed does not say.
+        msg.file, msg.path, msg.mime, msg.filename = cast(BinaryIO, file), Path(file.name), mime, "image" + suffix
     return msg
 
 
@@ -202,7 +214,12 @@ def is_public(ip: str) -> bool:
     return (getattr(address, "ipv4_mapped", None) or address).is_global
 
 
-def connect_public(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None) -> socket.socket:
+# typeshed leaves out socket's private default-timeout sentinel, which http.client passes on.
+def connect_public(
+    address: tuple[str, int],
+    timeout: float | None = socket._GLOBAL_DEFAULT_TIMEOUT,  # pyrefly: ignore[missing-attribute]
+    source_address: tuple[str, int] | None = None,
+) -> socket.socket:
     """``socket.create_connection`` for public hosts only. The name is resolved once and every address it gives must
     be public before anything connects; the socket then connects to those checked addresses, so a second DNS answer
     cannot point elsewhere. A refused host and one that cannot be reached get the same answer."""
@@ -211,12 +228,12 @@ def connect_public(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_addre
         addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError:
         raise PushError(400, DOWNLOAD_FAILED) from None
-    if not addresses or not all(is_public(sockaddr[0]) for *_, sockaddr in addresses):
+    if not addresses or not all(is_public(cast(str, sockaddr[0])) for *_, sockaddr in addresses):
         raise PushError(400, DOWNLOAD_FAILED)
     for family, kind, proto, _, sockaddr in addresses:
         sock = socket.socket(family, kind, proto)
         try:
-            if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+            if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:  # pyrefly: ignore[missing-attribute]
                 sock.settimeout(timeout)
             if source_address:
                 sock.bind(source_address)
@@ -227,23 +244,26 @@ def connect_public(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_addre
     raise PushError(400, DOWNLOAD_FAILED)
 
 
-def public_only(connection_class):
-    def make(*args, **kwargs):
+def public_only(connection_class: type[http.client.HTTPConnection]):
+    def make(*args: Any, **kwargs: Any) -> http.client.HTTPConnection:  # passed through as they come
         connection = connection_class(*args, **kwargs)
-        connection._create_connection = connect_public
+        # http.client connects through this attribute, which typeshed does not list.
+        connection._create_connection = connect_public  # pyrefly: ignore[missing-attribute]
         return connection
 
     return make
 
 
 class PublicHTTPHandler(urllib.request.HTTPHandler):
-    def http_open(self, req):
+    def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
         return self.do_open(public_only(http.client.HTTPConnection), req)
 
 
 class PublicHTTPSHandler(urllib.request.HTTPSHandler):
-    def https_open(self, req):
-        return self.do_open(public_only(http.client.HTTPSConnection), req, context=self._context)
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        # HTTPSHandler keeps its SSL context in _context, which typeshed does not list.
+        context = self._context  # pyrefly: ignore[missing-attribute]
+        return self.do_open(public_only(http.client.HTTPSConnection), req, context=context)
 
 
 # No proxy (it would be the peer checked), only http and https, public peers also after redirects.
@@ -308,7 +328,7 @@ def bind_unix(path: str) -> socket.socket:
     return sock
 
 
-def serve(app, listen: str) -> uvicorn.Server | None:
+def serve(app: ASGIApp, listen: str) -> uvicorn.Server | None:
     """Run ``app`` in a daemon thread on ``host:port`` or ``unix:<path>``; no access log (paths hold keys) and EFB's
     logging left as it is. A socket that cannot be created is logged and nothing starts; EFB keeps running."""
     if listen.startswith("unix:"):

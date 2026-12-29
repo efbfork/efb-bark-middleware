@@ -11,6 +11,7 @@ import secrets
 import tempfile
 import threading
 from pathlib import Path
+from typing import TYPE_CHECKING, TypedDict, cast
 
 from ehforwarderbot import Message, MsgType, coordinator, utils
 from ehforwarderbot.channel import SlaveChannel
@@ -20,11 +21,24 @@ from ruamel.yaml import YAML
 
 from .server import http_app, serve
 
+if TYPE_CHECKING:  # ETM is the master channel at run time, not a dependency of this package
+    from efb_telegram_master import TelegramChannel
+
 __version__ = "0.1.0"
 
 log = logging.getLogger(__name__)
 
-DEFAULTS = {
+
+class Config(TypedDict):
+    """config.yaml over DEFAULTS."""
+
+    listen: object  # listen and public_url: whatever the file holds, used through str()
+    public_url: object
+    echo_channels: list[str] | None
+    echo_prefix: str
+
+
+DEFAULTS: Config = {
     "listen": None,  # unix:<data dir>/bark.sock
     "public_url": "",
     "echo_channels": [],
@@ -40,7 +54,7 @@ class Keys:
     """Push keys and the chat (``<channel id> <chat uid>``) each sends to, one key per chat, kept in a 600 file.
     Thread-safe: the HTTP server reads it while /bark changes it."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path) -> None:
         self.path = path
         self._lock = threading.Lock()
         self._chats: dict[str, str] = json.loads(path.read_text()) if path.exists() else {}
@@ -55,7 +69,8 @@ class Keys:
             old = next((key for key, value in self._chats.items() if value == chat), None)
             if old and not new:
                 return old
-            self._chats.pop(old, None)
+            if old:
+                self._chats.pop(old, None)
             key = secrets.token_urlsafe(18)
             self._chats[key] = chat
             self._save()
@@ -77,7 +92,7 @@ class Keys:
         os.replace(tmp, self.path)
 
 
-def load_config() -> dict:
+def load_config() -> Config:
     path = utils.get_config_path(BarkMiddleware.middleware_id)
     return {**DEFAULTS, **((YAML(typ="safe").load(path) if path.exists() else None) or {})}
 
@@ -90,7 +105,7 @@ class BarkMiddleware(Middleware):
     middleware_name = "Bark push"
     __version__ = __version__
 
-    def __init__(self, instance_id: InstanceID | None = None):
+    def __init__(self, instance_id: InstanceID | None = None) -> None:
         super().__init__(instance_id)
         config = load_config()
         data_dir = utils.get_data_path(self.middleware_id)
@@ -116,15 +131,16 @@ class BarkMiddleware(Middleware):
         else:
             reply = USAGE
         telegram_chat, telegram_message = origin.groups()
+        master = cast("TelegramChannel", coordinator.master)
         extra = {}
         try:  # in a forum ETM keeps the topic of each bridged chat; elsewhere there is none
-            thread = coordinator.master.db.get_topic_thread_id(chat, int(telegram_chat))
+            thread = master.db.get_topic_thread_id(chat, int(telegram_chat))
             if thread:
                 extra["message_thread_id"] = thread
         except Exception as error:  # noqa: BLE001 - reply without the topic
             log.error("Bark push: could not look up the topic: %s", type(error).__name__)
         try:
-            coordinator.master.bot_manager.send_message(
+            master.bot_manager.send_message(
                 int(telegram_chat), reply, reply_to_message_id=int(telegram_message), **extra
             )
         except Exception as error:  # noqa: BLE001 - only the type: the reply holds the key
