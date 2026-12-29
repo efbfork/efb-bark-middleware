@@ -24,6 +24,8 @@ from urllib.parse import parse_qsl, unquote_plus, urlsplit
 
 import uvicorn
 from ehforwarderbot import Message, MsgType, coordinator
+from ehforwarderbot.channel import Channel
+from ehforwarderbot.chat import Chat
 from ehforwarderbot.types import ChatID, MessageID, ModuleID
 from PIL import Image, UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
@@ -43,7 +45,7 @@ PATH_FIELDS = {1: (), 2: ("body",), 3: ("title", "body"), 4: ("title", "subtitle
 class PushError(Exception):
     """A refusal with the HTTP status and message for the sender."""
 
-    def __init__(self, code: int, message: str):
+    def __init__(self, code: int, message: str) -> None:
         super().__init__(message)
         self.code = code
 
@@ -159,7 +161,7 @@ def push(chat_id: str, text: str, image: str | None, echo_channels: Collection[s
     except Exception as error:  # noqa: BLE001 - any lookup failure means the chat is gone
         log.warning("Bark push: chat lookup failed: %s", error)
         chat = None
-    if chat is None or chat.self is None:
+    if slave is None or chat is None or chat.self is None:
         raise PushError(500, "push failed: the chat of this key is not available")
     try:
         sent = coordinator.send_message(message(chat, slave, text, data, mime))
@@ -177,7 +179,8 @@ def push(chat_id: str, text: str, image: str | None, echo_channels: Collection[s
             log.exception("Bark push: echo to Telegram failed")
 
 
-def message(chat, deliver_to, text: str, data: bytes | None, mime: str | None) -> Message:
+def message(chat: Chat, deliver_to: Channel, text: str, data: bytes | None, mime: str | None) -> Message:
+    assert chat.self is not None  # push() refuses a chat without one
     msg = Message(
         chat=chat,
         author=chat.self,
@@ -235,22 +238,23 @@ def connect_public(
     raise PushError(400, DOWNLOAD_FAILED)
 
 
-def public_only(connection_class):
+def public_only(connection_class: type[http.client.HTTPConnection]):
     def make(*args, **kwargs):
         connection = connection_class(*args, **kwargs)
-        connection._create_connection = connect_public
+        # http.client connects through this attribute, which typeshed does not list.
+        connection._create_connection = connect_public  # pyrefly: ignore[missing-attribute]
         return connection
 
     return make
 
 
 class PublicHTTPHandler(urllib.request.HTTPHandler):
-    def http_open(self, req):
+    def http_open(self, req) -> http.client.HTTPResponse:
         return self.do_open(public_only(http.client.HTTPConnection), req)
 
 
 class PublicHTTPSHandler(urllib.request.HTTPSHandler):
-    def https_open(self, req):
+    def https_open(self, req) -> http.client.HTTPResponse:
         # HTTPSHandler keeps its SSL context in _context, which typeshed does not list.
         context = self._context  # pyrefly: ignore[missing-attribute]
         return self.do_open(public_only(http.client.HTTPSConnection), req, context=context)

@@ -44,7 +44,7 @@ class Keys:
     """Push keys and the chat (``<channel id> <chat uid>``) each sends to, one key per chat, kept in a 600 file.
     Thread-safe: the HTTP server reads it while /bark changes it."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path) -> None:
         self.path = path
         self._lock = threading.Lock()
         self._chats: dict[str, str] = json.loads(path.read_text()) if path.exists() else {}
@@ -95,7 +95,7 @@ class BarkMiddleware(Middleware):
     middleware_name = "Bark push"
     __version__ = __version__
 
-    def __init__(self, instance_id: InstanceID | None = None):
+    def __init__(self, instance_id: InstanceID | None = None) -> None:
         super().__init__(instance_id)
         config = load_config()
         data_dir = utils.get_data_path(self.middleware_id)
