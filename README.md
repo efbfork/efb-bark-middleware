@@ -18,7 +18,7 @@ WeChat chat.
 
 ## Requirements
 
-Python 3.10 or newer, ehforwarderbot 2.1.1 or newer, and EFB Telegram Master as the master channel: `/bark` is
+Python 3.12 or newer, ehforwarderbot 2.1.1 or newer, and EFB Telegram Master as the master channel: `/bark` is
 answered through its bot.
 
 ## Install

@@ -3,7 +3,7 @@ name = "efb-bark-middleware"
 version = "0.1.0"
 description = "A Bark-compatible push endpoint that sends into a bridged chat as you, for EFB Telegram Master."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 # Also needs efb-telegram-master: /bark replies through its bot.
 dependencies = ["ehforwarderbot>=2.1.1", "pillow", "python-multipart", "ruamel.yaml", "starlette", "uvicorn"]
 
@@ -31,15 +31,12 @@ include = ["efb_bark_middleware*"]
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py312"
 
 [tool.pyrefly]
 project-includes = ["efb_bark_middleware", "tests"]
 preset = "strict"
-# where the server is going; the code still has to run on 3.10
 python-version = "3.12"
-# typing.override exists only from Python 3.12; on 3.10 it would make typing_extensions a runtime dependency.
-errors = { missing-override-decorator = false }
 
 # Tests hand stand-ins to typed code on purpose; "basic" still finds names, imports and syntax that are wrong.
 [[tool.pyrefly.sub-config]]

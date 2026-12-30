@@ -19,7 +19,7 @@ import urllib.request
 import uuid
 from collections.abc import Collection
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, cast, override
 from urllib.parse import parse_qsl, unquote_plus, urlsplit
 
 import uvicorn
@@ -255,11 +255,13 @@ def public_only(connection_class: type[http.client.HTTPConnection]):
 
 
 class PublicHTTPHandler(urllib.request.HTTPHandler):
+    @override
     def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
         return self.do_open(public_only(http.client.HTTPConnection), req)
 
 
 class PublicHTTPSHandler(urllib.request.HTTPSHandler):
+    @override
     def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
         # HTTPSHandler keeps its SSL context in _context, which typeshed does not list.
         context = self._context  # pyrefly: ignore[missing-attribute]
