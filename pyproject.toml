@@ -31,7 +31,7 @@ include = ["efb_bark_middleware*"]
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py312"
 
 [tool.pyrefly]
 project-includes = ["efb_bark_middleware", "tests"]
