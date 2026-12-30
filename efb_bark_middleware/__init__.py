@@ -11,7 +11,7 @@ import secrets
 import tempfile
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, TypedDict, cast
+from typing import TYPE_CHECKING, TypedDict, cast, override
 
 from ehforwarderbot import Message, MsgType, coordinator, utils
 from ehforwarderbot.channel import SlaveChannel
@@ -117,6 +117,7 @@ class BarkMiddleware(Middleware):
         if serve(self.app, listen):
             log.info("Bark push: listening on %s", listen)
 
+    @override
     def process_message(self, message: Message) -> Message | None:
         command = COMMAND.fullmatch((message.text or "").strip()) if message.type == MsgType.Text else None
         origin = TELEGRAM_UID.fullmatch(str(message.uid or ""))
